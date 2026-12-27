@@ -3,20 +3,35 @@ name: Claude Code Review
 on:
   pull_request:
     types: [opened, synchronize]
+  issue_comment:
+    types: [created]
 
 jobs:
   claude-review:
+    if: |
+      (github.event_name == 'pull_request') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.comment.user.type != 'Bot' &&
+        (contains(github.event.comment.body, '@claude') || contains(github.event.comment.body, '/review')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
-      issues: read
+      issues: write
       id-token: write
 
     steps:
+      - name: Acknowledge the trigger comment
+        if: github.event_name == 'issue_comment'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --silent -X POST "repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions" -f content=eyes
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          # Public repo: on a comment this stays on the default branch, so fork code never runs with secrets.
           fetch-depth: 1
 
       - name: Run Claude Code Review
@@ -26,7 +41,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
             REPO: ${{ github.repository }}
-            PR NUMBER: ${{ github.event.pull_request.number }}
+            PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
 
             First read the PR title and description using `gh pr view` to understand the intent and goal of the changes, then review the diff using `gh pr diff`.
 
